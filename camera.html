@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Запчасти</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 18px system-ui, sans-serif; margin: 0 auto; max-width: 480px; padding: 24px 16px; }
+  h1 { font-size: 26px; margin: 0 0 8px; }
+  label, .chat { border-radius: 14px; box-sizing: border-box; display: block; font-weight: 600; margin: 14px 0; padding: 18px; text-align: center; width: 100%; }
+  label { background: #1463d8; color: #fff; }
+  label.second, .chat { background: transparent; border: 2px solid #1463d8; color: inherit; text-decoration: none; }
+  label:focus-within { outline: 3px solid #f5a623; }
+  input { height: 1px; opacity: 0; position: absolute; width: 1px; }
+  #shots { display: grid; gap: 8px; grid-template-columns: repeat(3, 1fr); }
+  #shots img { aspect-ratio: 1; border-radius: 10px; object-fit: cover; width: 100%; }
+</style>
+<h1>Новая деталь</h1>
+<p>Снимите деталь целиком, номер крупно и дефекты. Потом опишите её в чате.</p>
+<label>Снять<input type="file" accept="image/*" capture="environment"></label>
+<label class="second">Выбрать из галереи<input type="file" accept="image/*" multiple></label>
+<p id="status" role="status"></p>
+<div id="shots"></div>
+<a class="chat" id="chat" href="#">Открыть чат</a>
+<div id="files"></div>
+<script>
+  const $ = id => document.getElementById(id);
+  // На телефоне чат рядом, в тесте с iPhone он открыт через Tailscale.
+  $('chat').href = location.hostname === '127.0.0.1' ? '/chat' : `https://${location.hostname}:8443/`;
+  let saved = 0;
+
+  // Перерисовка превращает HEIC в JPEG и убирает координаты съёмки.
+  async function toJpeg(file) {
+    const image = new Image();
+    image.src = URL.createObjectURL(file);
+    try {
+      await image.decode();
+      const scale = Math.min(1, 2048 / Math.max(image.naturalWidth, image.naturalHeight));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(image.naturalWidth * scale);
+      canvas.height = Math.round(image.naturalHeight * scale);
+      canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+      return await new Promise((done, fail) => canvas.toBlob(blob => (blob ? done(blob) : fail(new Error('Фото не открылось'))), 'image/jpeg', 0.9));
+    } finally {
+      URL.revokeObjectURL(image.src);
+    }
+  }
+
+  async function send(event) {
+    const files = [...event.target.files];
+    event.target.value = '';
+    for (const [index, file] of files.entries()) {
+      $('status').textContent = `Отправляю ${index + 1} из ${files.length}…`;
+      try {
+        const body = await toJpeg(file);
+        const response = await fetch('/photo', { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body });
+        if (!response.ok) throw new Error((await response.json()).error);
+        const shot = new Image();
+        shot.alt = `Фото ${++saved}`;
+        shot.src = URL.createObjectURL(body);
+        $('shots').append(shot);
+      } catch (error) {
+        $('status').textContent = `Фото ${index + 1} не отправлено: ${error.message}. Отправьте его и следующие ещё раз.`;
+        return;
+      }
+    }
+    if (files.length) $('status').textContent = `Отправлено фото: ${saved}`;
+  }
+
+  document.querySelectorAll('input').forEach(input => input.addEventListener('change', send));
+  fetch('/files').then(response => response.json()).then(names => names.forEach(name => {
+    const link = document.createElement('a');
+    link.href = `/files/${name}`;
+    link.download = name;
+    link.textContent = `Скачать ${name}`;
+    $('files').append(link, document.createElement('br'));
+  })).catch(() => {});
+</script>
+</html>
